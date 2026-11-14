@@ -46,7 +46,7 @@ class ReferralAttributionService {
       // 1. Android: Google Play Install Referrer
       if (Platform.isAndroid) {
         try {
-          final ReferrerDetails details = await PlayInstallReferrer.getInstallationReferrer();
+          final ReferrerDetails details = await PlayInstallReferrer.installReferrer;
           final rawReferrer = details.installReferrer;
           if (rawReferrer != null && rawReferrer.isNotEmpty) {
             extractedCode = _parseReferralCode(rawReferrer);
