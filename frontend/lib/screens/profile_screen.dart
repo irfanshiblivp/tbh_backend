@@ -511,7 +511,8 @@ class ProfileScreen extends StatelessWidget {
                   builder: (btnContext) {
                     return TextButton.icon(
                       onPressed: () {
-                        final text = "Join The Baron Club and save 1-100% at the finest merchants! Use my referral code: $referralCode\nDownload the app now!";
+                        final inviteUrl = "https://thebaronclub.com/invite/$referralCode";
+                        final text = "Join The Baron Club and save 1-100% at the finest merchants!\n\nDownload the app using my invitation link:\n$inviteUrl\n\n(Referral code: $referralCode)";
                         if (kIsWeb) {
                           Clipboard.setData(ClipboardData(text: text));
                           ScaffoldMessenger.of(context).showSnackBar(

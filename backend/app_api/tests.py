@@ -2,7 +2,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework import status
 from django.utils import timezone
-from app_api.models import User, Merchant, PrimeMembership, Payment, AppSetting, HeroBanner, FreePrimeRequest
+from app_api.models import User, Merchant, PrimeMembership, Payment, AppSetting, HeroBanner, FreePrimeRequest, Referral, ReferralLink
 import unittest
 
 class UnmanagedModelTestMixin:
@@ -186,3 +186,172 @@ class AccessControlAndPaymentSecurityTests(UnmanagedModelTestMixin, TransactionT
         self.client.force_authenticate(user=self.customer_a)
         response = self.client.post('/api/users/fake_purchase_prime/', {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class ReferralSecurityAndIdempotencyTests(UnmanagedModelTestMixin, TransactionTestCase):
+    def setUp(self):
+        User.objects.all().delete()
+        Referral.objects.all().delete()
+        ReferralLink.objects.all().delete()
+        PrimeMembership.objects.all().delete()
+        self.client = APIClient()
+
+        self.referrer = User.objects.create_user(
+            email='referrer@example.com',
+            password='Password123!',
+            name='Referrer User',
+            role='customer',
+            phone='9999990001',
+            referral_code='REFPROMO1'
+        )
+        self.referred_user = User.objects.create_user(
+            email='referred@example.com',
+            password='Password123!',
+            name='Referred Friend',
+            role='customer',
+            phone='9999990002'
+        )
+
+    def test_ensure_user_referral_code_preserves_existing_code(self):
+        """Referral-code generation: Must preserve existing referral codes without modification."""
+        from app_api.serializers import ensure_user_referral_code
+        code = ensure_user_referral_code(self.referrer)
+        self.assertEqual(code, 'REFPROMO1')
+        self.referrer.refresh_from_db()
+        self.assertEqual(self.referrer.referral_code, 'REFPROMO1')
+
+    def test_ensure_user_referral_code_handles_null_and_empty_string(self):
+        """Referral-code generation: Safely assigns and persists unique code for empty or null fields."""
+        from app_api.serializers import ensure_user_referral_code
+        self.referred_user.referral_code = ''
+        self.referred_user.save()
+
+        code = ensure_user_referral_code(self.referred_user)
+        self.assertIsNotNone(code)
+        self.assertTrue(code.startswith('TBC'))
+        self.referred_user.refresh_from_db()
+        self.assertEqual(self.referred_user.referral_code, code)
+
+    def test_link_user_referral_immutability(self):
+        """Attribution Security: Accepted referral attribution is strictly immutable."""
+        from app_api.views import link_user_referral
+        second_referrer = User.objects.create_user(
+            email='referrer2@example.com',
+            password='Password123!',
+            name='Second Referrer',
+            role='customer',
+            phone='9999990003',
+            referral_code='REFPROMO2'
+        )
+
+        ref1 = link_user_referral(self.referred_user, self.referrer)
+        self.assertIsNotNone(ref1)
+        self.assertEqual(ref1.referrer_id, self.referrer.id)
+
+        # Attempt to overwrite with second referrer
+        ref2 = link_user_referral(self.referred_user, second_referrer)
+        self.assertEqual(ref2.id, ref1.id)
+        self.assertEqual(ref2.referrer_id, self.referrer.id)
+
+    def test_credit_referral_reward_strict_idempotency_and_no_force_bypass(self):
+        """Strict Reward Idempotency: Reward can never be paid more than once per user account."""
+        from app_api.views import link_user_referral, credit_referral_reward
+        from decimal import Decimal
+
+        link_user_referral(self.referred_user, self.referrer)
+
+        # First issuance: successfully credits ₹100
+        awarded = credit_referral_reward(self.referred_user)
+        self.assertEqual(awarded, Decimal('100.00'))
+        self.referrer.refresh_from_db()
+        self.assertEqual(Decimal(str(self.referrer.referral_balance)), Decimal('100.00'))
+
+        # Second issuance: must return None and balance must remain ₹100
+        second_attempt = credit_referral_reward(self.referred_user)
+        self.assertIsNone(second_attempt)
+        self.referrer.refresh_from_db()
+        self.assertEqual(Decimal(str(self.referrer.referral_balance)), Decimal('100.00'))
+
+        # Force bypass attempt: must NOT bypass idempotency
+        force_attempt = credit_referral_reward(self.referred_user, force=True)
+        self.assertIsNone(force_attempt)
+        self.referrer.refresh_from_db()
+        self.assertEqual(Decimal(str(self.referrer.referral_balance)), Decimal('100.00'))
+
+    def test_historical_zero_amount_paid_marker_is_respected(self):
+        """Strict Reward Idempotency: Historical record with reward_paid_at set cannot be rewarded again."""
+        from app_api.views import link_user_referral, credit_referral_reward
+        from decimal import Decimal
+
+        ref = link_user_referral(self.referred_user, self.referrer)
+        ref.reward_paid_at = timezone.now()
+        ref.reward_amount = Decimal('0.00')
+        ref.save()
+
+        attempt = credit_referral_reward(self.referred_user)
+        self.assertIsNone(attempt)
+        self.referrer.refresh_from_db()
+        self.assertEqual(Decimal(str(self.referrer.referral_balance or 0)), Decimal('0.00'))
+
+    def test_check_referral_code_endpoint_enforces_attribution_lock(self):
+        """API Validation: Prevents changing referral code if user already has an accepted attribution."""
+        from app_api.views import link_user_referral
+        link_user_referral(self.referred_user, self.referrer)
+
+        second_referrer = User.objects.create_user(
+            email='referrer3@example.com',
+            password='Password123!',
+            name='Third Referrer',
+            role='customer',
+            phone='9999990004',
+            referral_code='REFPROMO3'
+        )
+
+        self.client.force_authenticate(user=self.referred_user)
+        response = self.client.post('/api/auth/check-referral/', {'referral_code': 'REFPROMO3'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(response.json().get('valid', True))
+        self.assertTrue(response.json().get('is_locked', False))
+
+    def test_signup_creates_referral_attribution_and_locks(self):
+        """Signup Attribution: Customer signing up with referral_code is linked to referrer."""
+        payload = {
+            'name': 'New Referred Customer',
+            'email': 'new_referred@example.com',
+            'password': 'SecurePassword123!',
+            'phone': '9876543299',
+            'role': 'customer',
+            'referral_code': 'REFPROMO1'
+        }
+        response = self.client.post('/api/auth/signup/', payload, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        new_user = User.objects.get(email='new_referred@example.com')
+        ref = Referral.objects.filter(referred=new_user).first()
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.referrer_id, self.referrer.id)
+
+        # Verify serializer reports is_referral_locked as True
+        from app_api.serializers import UserSerializer
+        data = UserSerializer(new_user).data
+        self.assertTrue(data.get('is_referral_locked'))
+
+    def test_ensure_user_referral_code_never_returns_unpersisted_or_colliding(self):
+        """Referral-code generation: Never returns an unpersisted code and resolves collisions."""
+        from app_api.serializers import ensure_user_referral_code
+        test_user = User.objects.create_user(
+            email='test_fallback@example.com',
+            password='Password123!',
+            name='Test Fallback',
+            role='customer',
+            phone='9999990099'
+        )
+        test_user.referral_code = None
+        test_user.save()
+
+        code = ensure_user_referral_code(test_user)
+        self.assertIsNotNone(code)
+        
+        # Verify it is actually persisted in DB
+        db_user = User.objects.get(id=test_user.id)
+        self.assertEqual(db_user.referral_code, code)

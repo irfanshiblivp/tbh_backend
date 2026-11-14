@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:frontend/utils/razorpay_payment_helper.dart';
+import '../services/referral_attribution_service.dart';
 import '../core/app_theme.dart';
 import '../providers/app_state.dart';
 import '../models/models.dart';
@@ -24,10 +26,12 @@ class _PrimeScreenState extends State<PrimeScreen> {
   Razorpay? _razorpay;
   bool _isReferralApplied = false;
   bool _isCheckingReferral = false;
+  bool _isLockedReferral = false;
   String? _referralError;
   Timer? _debounceTimer;
 
   void _onReferralCodeChanged(String value) {
+    if (_isLockedReferral) return;
     _debounceTimer?.cancel();
     final clean = value.trim();
     if (clean.isEmpty) {
@@ -78,15 +82,27 @@ class _PrimeScreenState extends State<PrimeScreen> {
       _razorpay!.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final state = context.read<AppState>();
-      if (_referralController.text.isEmpty && state.profile != null) {
+      final isLocked = await state.isReferralLocked();
+      final attributedCode = await state.getAttributedReferralCode();
+      if (attributedCode != null && attributedCode.isNotEmpty) {
+        _referralController.text = attributedCode;
+        _isReferralApplied = true;
+        _isLockedReferral = isLocked;
+        if (mounted) setState(() {});
+        if (!isLocked) {
+          _onReferralCodeChanged(attributedCode);
+        }
+      } else if (_referralController.text.isEmpty && state.profile != null) {
         final signupMethod = state.profile!.signupMethod;
         if (signupMethod.startsWith('Referral (') && signupMethod.endsWith(')')) {
           final code = signupMethod.substring('Referral ('.length, signupMethod.length - 1).trim();
           if (code.isNotEmpty && code != 'TBC') {
             _referralController.text = code;
-            _onReferralCodeChanged(code);
+            _isLockedReferral = true;
+            _isReferralApplied = true;
+            if (mounted) setState(() {});
           }
         }
       }
@@ -416,8 +432,12 @@ class _PrimeScreenState extends State<PrimeScreen> {
                               const SizedBox(height: 24),
                               TextField(
                                 controller: _referralController,
-                                style: GoogleFonts.jost(color: Colors.white, fontSize: 14),
-                                onChanged: _onReferralCodeChanged,
+                                readOnly: _isLockedReferral,
+                                style: GoogleFonts.jost(
+                                  color: _isLockedReferral ? Colors.white70 : Colors.white,
+                                  fontSize: 14,
+                                ),
+                                onChanged: _isLockedReferral ? null : _onReferralCodeChanged,
                                 decoration: InputDecoration(
                                   hintText: "Referral Code (Optional)",
                                   hintStyle: GoogleFonts.jost(color: Colors.white30),
@@ -433,23 +453,89 @@ class _PrimeScreenState extends State<PrimeScreen> {
                                     borderSide: const BorderSide(color: AppColors.amber),
                                   ),
                                   prefixIcon: const Icon(Icons.group_add_outlined, color: AppColors.amber, size: 20),
-                                  suffixIcon: _isCheckingReferral
+                                  suffixIcon: _isLockedReferral
                                       ? const Padding(
                                           padding: EdgeInsets.all(12),
-                                          child: SizedBox(
-                                            width: 16,
-                                            height: 16,
-                                            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.amber),
-                                          ),
+                                          child: Icon(Icons.lock_rounded, color: AppColors.amber, size: 18),
                                         )
-                                      : _isReferralApplied
-                                          ? const Icon(Icons.check_circle, color: Colors.greenAccent, size: 20)
-                                          : _referralError != null
-                                              ? const Icon(Icons.cancel_outlined, color: Colors.redAccent, size: 20)
-                                              : null,
+                                      : _isCheckingReferral
+                                          ? const Padding(
+                                              padding: EdgeInsets.all(12),
+                                              child: SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.amber),
+                                              ),
+                                            )
+                                          : _isReferralApplied
+                                              ? const Icon(Icons.check_circle, color: Colors.greenAccent, size: 20)
+                                              : _referralError != null
+                                                  ? const Icon(Icons.cancel_outlined, color: Colors.redAccent, size: 20)
+                                                  : IconButton(
+                                                      icon: const Icon(Icons.content_paste_rounded, color: Colors.white38, size: 18),
+                                                      tooltip: "Paste referral code",
+                                                      onPressed: () async {
+                                                        final data = await Clipboard.getData(Clipboard.kTextPlain);
+                                                        final text = data?.text?.trim() ?? '';
+                                                        if (text.isEmpty) {
+                                                          if (context.mounted) {
+                                                            ScaffoldMessenger.of(context).showSnackBar(
+                                                              const SnackBar(
+                                                                content: Text("Clipboard is empty."),
+                                                                backgroundColor: Colors.redAccent,
+                                                                duration: Duration(seconds: 2),
+                                                              ),
+                                                            );
+                                                          }
+                                                          return;
+                                                        }
+                                                        final cleanCode = ReferralAttributionService.extractReferralCode(text);
+                                                        if (cleanCode != null && cleanCode.isNotEmpty) {
+                                                          _referralController.text = cleanCode;
+                                                          _onReferralCodeChanged(cleanCode);
+                                                        } else {
+                                                          if (context.mounted) {
+                                                            ScaffoldMessenger.of(context).showSnackBar(
+                                                              const SnackBar(
+                                                                content: Text("No valid referral code or invite link found in clipboard."),
+                                                                backgroundColor: Colors.redAccent,
+                                                                duration: Duration(seconds: 2),
+                                                              ),
+                                                            );
+                                                          }
+                                                        }
+                                                      },
+                                                    ),
                                 ),
                               ),
-                              if (_isReferralApplied) ...[
+                              if (_isLockedReferral) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.amber.withOpacity(0.12),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: AppColors.amber.withOpacity(0.35)),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.lock_outline, color: AppColors.amber, size: 18),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          "Referral code applied via invitation link (Locked)",
+                                          style: GoogleFonts.jost(
+                                            color: AppColors.amber,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ] else if (_isReferralApplied) ...[
                                 const SizedBox(height: 8),
                                 Container(
                                   width: double.infinity,

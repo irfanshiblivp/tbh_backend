@@ -19,7 +19,7 @@ from .serializers import (
     UserSerializer, CategorySerializer, MerchantSerializer, 
     PrimeMembershipSerializer, PaymentSerializer, ReferralPayoutSerializer,
     ChangePasswordSerializer, VoucherSerializer, AppSettingSerializer, HeroBannerSerializer,
-    FreePrimeRequestSerializer
+    FreePrimeRequestSerializer, ensure_user_referral_code
 )
 
 
@@ -390,46 +390,52 @@ def find_referrer_by_code(referral_input, exclude_user=None):
 
 def link_user_referral(user, referrer):
     """
-    Creates or updates the Referral record linking 'user' (referred) to 'referrer'.
+    Creates or preserves the Referral record linking 'user' (referred) to 'referrer'.
+    Security Requirement: Accepted referral attribution is strictly immutable. Once attributed, it cannot be changed.
+    Concurrently safe against race conditions via row-level locking and IntegrityError handling.
     """
     if not referrer or not user or referrer.id == user.id:
         return None
     import random, string
     from django.utils import timezone
+    from django.db import transaction, IntegrityError
 
-    if not referrer.referral_code:
-        referrer.referral_code = f"TBC{random.randint(100000, 999999)}"
-        referrer.save(update_fields=['referral_code'])
+    with transaction.atomic():
+        # Lock user row to serialize attribution attempts for this user across concurrent requests
+        User.objects.select_for_update().filter(id=user.id).first()
 
-    link = ReferralLink.objects.filter(user=referrer).first()
-    if not link:
-        link = ReferralLink.objects.create(
-            user=referrer,
-            token=''.join(random.choices(string.ascii_letters + string.digits, k=32)),
-            expires_at=timezone.now() + timezone.timedelta(days=365)
-        )
+        existing_ref = Referral.objects.select_for_update().filter(referred=user).first()
+        if existing_ref:
+            # Referral attribution is immutable. Do not overwrite existing referrer.
+            return existing_ref
 
-    existing_ref = Referral.objects.filter(referred=user).first()
-    if not existing_ref:
-        ref = Referral.objects.create(
-            referrer=referrer,
-            referred=user,
-            referral_link=link
-        )
-        print(f"Created referral record: {referrer.email} referred {user.email}")
-        return ref
-    else:
-        existing_ref.referrer = referrer
-        existing_ref.referral_link = link
-        # If reward has not been paid or was for a different referrer, reset so credit_referral_reward awards this referrer
-        if existing_ref.referrer_id != referrer.id or not existing_ref.reward_amount or existing_ref.reward_amount <= 0:
-            existing_ref.reward_paid_at = None
-            existing_ref.reward_amount = None
-        existing_ref.save()
-        print(f"Updated referral record: {referrer.email} referred {user.email}")
-        return existing_ref
+        if not referrer.referral_code:
+            ensure_user_referral_code(referrer)
 
-    return existing_ref
+        link = ReferralLink.objects.filter(user=referrer).first()
+        if not link:
+            link = ReferralLink.objects.create(
+                user=referrer,
+                token=''.join(random.choices(string.ascii_letters + string.digits, k=32)),
+                expires_at=timezone.now() + timezone.timedelta(days=365)
+            )
+
+        try:
+            with transaction.atomic():
+                ref = Referral.objects.create(
+                    referrer=referrer,
+                    referred=user,
+                    referral_link=link
+                )
+                print(f"Created referral record: {referrer.email} referred {user.email}")
+                return ref
+        except IntegrityError:
+            # Concurrent race condition: another request created the attribution first.
+            # Safely recover and preserve the first accepted referrer.
+            first_ref = Referral.objects.filter(referred=user).first()
+            if first_ref:
+                return first_ref
+            raise
 
 
 def notify_referral_reward(referrer, referred_user, reward_amount):
@@ -446,52 +452,57 @@ def notify_referral_reward(referrer, referred_user, reward_amount):
         print(f"Error sending referral reward notification: {e}")
 
 
-def credit_referral_reward(user, force=False):
+def credit_referral_reward(user, *args, **kwargs):
     """
-    Credits ₹100 referral bonus to referrer when a referred user acquires Prime membership.
-    Updates DB with reward_amount, reward_paid_at, increments referral_balance & referral_total_earned.
+    Credits referral bonus to referrer when a referred user acquires Prime membership.
+    Atomic, strictly idempotent, with row-level locking to prevent duplicate reward issuance.
+    A referral reward can only ever be paid once per referred user account.
+    Any existing paid marker (reward_paid_at is not None) permanently prevents duplicate rewards.
     """
     from decimal import Decimal
     from django.utils import timezone
+    from django.db import transaction
 
-    referral = Referral.objects.filter(referred=user).first()
-    if not referral:
-        return None
+    with transaction.atomic():
+        referral = Referral.objects.select_for_update().filter(referred=user).first()
+        if not referral:
+            return None
 
-    # Already credited with reward and not forced
-    if not force and referral.reward_paid_at is not None and referral.reward_amount is not None and referral.reward_amount > 0:
-        return None
+        # Strict Idempotency check: A referral reward can only ever be paid once per referred account.
+        # If reward_paid_at is set, the reward has already been issued (even if amount was zero or historical).
+        # No parameter (including legacy force flags) can ever bypass this check.
+        if referral.reward_paid_at is not None:
+            return None
 
-    referrer = referral.referrer
-    if not referrer or referrer.id == user.id:
-        return None
+        referrer = User.objects.select_for_update().filter(id=referral.referrer_id).first()
+        if not referrer or referrer.id == user.id:
+            return None
 
-    if not referrer.referral_code:
-        import random
-        referrer.referral_code = f"TBC{random.randint(100000, 999999)}"
-        referrer.save(update_fields=['referral_code'])
+        if not referrer.referral_code:
+            ensure_user_referral_code(referrer)
 
-    reward_amount_dec = Decimal('100.00')
-    reward_setting = AppSetting.objects.filter(key__in=['referral_reward_amount', 'referral_bonus', 'referral_amount']).first()
-    if reward_setting and reward_setting.value:
-        try:
-            val = Decimal(str(reward_setting.value).strip())
-            if val > 0:
-                reward_amount_dec = val
-        except Exception:
-            pass
+        reward_amount_dec = Decimal('100.00')
+        reward_setting = AppSetting.objects.filter(key__in=['referral_reward_amount', 'referral_bonus', 'referral_amount']).first()
+        if reward_setting and reward_setting.value:
+            try:
+                val = Decimal(str(reward_setting.value).strip())
+                if val > 0:
+                    reward_amount_dec = val
+            except Exception:
+                pass
 
-    current_bal = Decimal(str(referrer.referral_balance or 0.00))
-    current_earned = Decimal(str(referrer.referral_total_earned or 0.00))
+        current_bal = Decimal(str(referrer.referral_balance or 0.00))
+        current_earned = Decimal(str(referrer.referral_total_earned or 0.00))
 
-    referrer.referral_balance = current_bal + reward_amount_dec
-    referrer.referral_total_earned = current_earned + reward_amount_dec
-    referrer.save(update_fields=['referral_balance', 'referral_total_earned'])
+        referrer.referral_balance = current_bal + reward_amount_dec
+        referrer.referral_total_earned = current_earned + reward_amount_dec
+        referrer.save(update_fields=['referral_balance', 'referral_total_earned'])
 
-    referral.reward_paid_at = timezone.now()
-    referral.reward_amount = reward_amount_dec
-    referral.save(update_fields=['reward_paid_at', 'reward_amount', 'referrer', 'referral_link'])
-    print(f"Awarded referral reward of {reward_amount_dec} to {referrer.email} for {user.email}")
+        referral.reward_paid_at = timezone.now()
+        referral.reward_amount = reward_amount_dec
+        referral.save(update_fields=['reward_paid_at', 'reward_amount', 'referrer', 'referral_link'])
+        print(f"Awarded referral reward of {reward_amount_dec} to {referrer.email} for {user.email}")
+
     try:
         notify_referral_reward(referrer, user, reward_amount_dec)
     except Exception as e:
@@ -536,21 +547,33 @@ class CheckReferralCodeView(views.APIView):
                 'message': 'Invalid referral code. No member found.'
             }, status=status.HTTP_404_NOT_FOUND)
 
+        # Security: Prevent changing an already accepted referral attribution
+        if current_user and current_user.is_authenticated:
+            existing_ref = Referral.objects.filter(referred=current_user).select_related('referrer').first()
+            if existing_ref and existing_ref.referrer_id != referrer.id:
+                existing_code = existing_ref.referrer.referral_code or f"TBC{existing_ref.referrer_id}"
+                return Response({
+                    'valid': False,
+                    'is_locked': True,
+                    'message': f'Your account is already linked to referral code {existing_code}. Attribution cannot be changed.'
+                }, status=status.HTTP_400_BAD_REQUEST)
+
         referrer_name = referrer.name or (referrer.email.split('@')[0].capitalize() if referrer.email else "Valued Member")
         
-        # Link user to referrer immediately if authenticated customer
+        # Link user to referrer immediately if authenticated customer and not yet attributed
         if current_user and current_user.is_authenticated and current_user.id != referrer.id and getattr(current_user, 'role', 'customer') == 'customer':
             try:
                 link_user_referral(current_user, referrer)
                 from django.utils import timezone
                 if PrimeMembership.objects.filter(user=current_user, expires_at__gt=timezone.now()).exists():
-                    credit_referral_reward(current_user, force=True)
+                    credit_referral_reward(current_user)
             except Exception as e:
                 print(f"Error auto-linking referral on check: {e}")
 
         return Response({
             'valid': True,
             'referral_code': referrer.referral_code or f"TBC{referrer.id}",
+            'referrer_name': referrer_name,
             'message': 'Referral code applied'
         }, status=status.HTTP_200_OK)
 
@@ -631,7 +654,7 @@ class RazorpayVerifyPaymentView(views.APIView):
                 except Exception as e:
                     print(f"Error processing dynamic referral code via verify_payment: {e}")
                 
-            awarded = credit_referral_reward(user, force=has_explicit_referral)
+            awarded = credit_referral_reward(user)
             if awarded:
                 message = f'Payment verified and Prime membership activated successfully! Referral reward of ₹{awarded} credited.'
             else:
@@ -1131,11 +1154,9 @@ class UserViewSet(viewsets.ModelViewSet):
             if m.user_id not in prime_map:
                 prime_map[m.user_id] = m
 
-        # Auto-credit any pending referral rewards if the referred user has active Prime
+        # Auto-credit any pending referral rewards if the referred user has active Prime and has not been rewarded
         try:
-            pending_refs = Referral.objects.filter(referred_id__in=user_ids).filter(
-                models.Q(reward_paid_at__isnull=True) | models.Q(reward_amount__isnull=True) | models.Q(reward_amount=0)
-            ).select_related('referred', 'referrer')
+            pending_refs = Referral.objects.filter(referred_id__in=user_ids, reward_paid_at__isnull=True).select_related('referred', 'referrer')
             for pref in pending_refs:
                 if PrimeMembership.objects.filter(user=pref.referred, expires_at__gt=now).exists():
                     credit_referral_reward(pref.referred)
@@ -1332,7 +1353,7 @@ class UserViewSet(viewsets.ModelViewSet):
                     has_explicit = True
             except Exception as e:
                 print(f"Error processing dynamic referral in grant_prime: {e}")
-        credit_referral_reward(user, force=has_explicit)
+        credit_referral_reward(user)
         try:
             notify_prime_purchase(user, membership)
         except Exception as fcm_err:
@@ -1387,7 +1408,7 @@ class UserViewSet(viewsets.ModelViewSet):
                 print(f"Error processing dynamic referral code: {e}")
         
         # 2. Check for referral reward
-        credit_referral_reward(user, force=has_explicit)
+        credit_referral_reward(user)
             
         user.refresh_from_db()
         return Response({
@@ -2100,9 +2121,7 @@ class ProfileView(views.APIView):
             now = timezone.now()
             if PrimeMembership.objects.filter(user=user, expires_at__gt=now).exists():
                 credit_referral_reward(user)
-            uncredited = Referral.objects.filter(referrer=user).filter(
-                models.Q(reward_paid_at__isnull=True) | models.Q(reward_amount__isnull=True) | models.Q(reward_amount=0)
-            ).select_related('referred')
+            uncredited = Referral.objects.filter(referrer=user, reward_paid_at__isnull=True).select_related('referred')
             for uref in uncredited:
                 if PrimeMembership.objects.filter(user=uref.referred, expires_at__gt=now).exists():
                     credit_referral_reward(uref.referred)

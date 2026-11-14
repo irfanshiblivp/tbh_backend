@@ -10,6 +10,85 @@ class AppSettingSerializer(serializers.ModelSerializer):
         model = AppSetting
         fields = '__all__'
 
+def ensure_user_referral_code(user):
+    """
+    Thread-safe, atomic helper ensuring a unique referral code for a user.
+    - Preserves any existing referral code without changes.
+    - Uses database row-locking (select_for_update) to prevent concurrent generation.
+    - Handles NULL and empty-string referral codes safely.
+    - Wrapped in savepoints (transaction.atomic) to handle IntegrityError without poisoning outer transactions.
+    - Enforces uniqueness at database level and never returns an unpersisted or conflicting code.
+    """
+    if getattr(user, 'referral_code', None) and str(user.referral_code).strip():
+        return user.referral_code
+
+    import random
+    from django.db import transaction, IntegrityError
+    from django.db.models import Q
+
+    with transaction.atomic():
+        u = User.objects.select_for_update().filter(id=user.id).first()
+        if not u:
+            return None
+        if u.referral_code and str(u.referral_code).strip():
+            user.referral_code = u.referral_code
+            return u.referral_code
+
+        unset_condition = Q(id=u.id) & (Q(referral_code__isnull=True) | Q(referral_code=''))
+
+        attempts = 0
+        while attempts < 30:
+            if attempts < 15:
+                code = f"TBC{random.randint(100000, 999999)}"
+            elif attempts < 25:
+                code = f"TBC{random.randint(10000000, 99999999)}"
+            else:
+                code = f"TBC{random.randint(1000000000, 9999999999)}"
+
+            if User.objects.filter(referral_code=code).exists():
+                attempts += 1
+                continue
+
+            try:
+                with transaction.atomic():
+                    updated = User.objects.filter(unset_condition).update(referral_code=code)
+                    if updated:
+                        u.refresh_from_db(fields=['referral_code'])
+                        if u.referral_code and str(u.referral_code).strip():
+                            user.referral_code = u.referral_code
+                            return u.referral_code
+            except IntegrityError:
+                attempts += 1
+                continue
+
+        # Deterministic fallback: only returned if successfully persisted and unique
+        fallback_candidates = [
+            f"TBC{u.id:06d}",
+            f"TBC{u.id:06d}A",
+            f"TBC{u.id:06d}B",
+            f"TBC{u.id:06d}C",
+        ]
+        for fallback in fallback_candidates:
+            if not User.objects.filter(referral_code=fallback).exists():
+                try:
+                    with transaction.atomic():
+                        updated = User.objects.filter(unset_condition).update(referral_code=fallback)
+                        if updated:
+                            u.refresh_from_db(fields=['referral_code'])
+                            if u.referral_code and str(u.referral_code).strip():
+                                user.referral_code = u.referral_code
+                                return u.referral_code
+                except IntegrityError:
+                    continue
+
+        u.refresh_from_db(fields=['referral_code'])
+        if u.referral_code and str(u.referral_code).strip():
+            user.referral_code = u.referral_code
+            return u.referral_code
+
+        return None
+
+
 class UserSerializer(serializers.ModelSerializer):
     referral_code = serializers.SerializerMethodField()
     customer_id = serializers.SerializerMethodField()
@@ -17,26 +96,13 @@ class UserSerializer(serializers.ModelSerializer):
     prime_starts_at = serializers.SerializerMethodField()
     prime_expires_at = serializers.SerializerMethodField()
     signup_method = serializers.SerializerMethodField()
+    is_referral_locked = serializers.SerializerMethodField()
     referred_membership_count = serializers.SerializerMethodField()
     free_prime_requested = serializers.SerializerMethodField()
     
     def get_referral_code(self, obj):
-        if obj.role == 'customer' and not obj.referral_code:
-            import random
-            attempts = 0
-            while True:
-                if attempts < 100:
-                    code = f"TBC{random.randint(100000, 999999)}"
-                elif attempts < 200:
-                    code = f"TBC{random.randint(10000000, 99999999)}"
-                else:
-                    code = f"TBC{random.randint(1000000000, 9999999999)}"
-                    
-                if not User.objects.filter(referral_code=code).exists():
-                    obj.referral_code = code
-                    User.objects.filter(id=obj.id).update(referral_code=code)
-                    break
-                attempts += 1
+        if obj.role == 'customer':
+            return ensure_user_referral_code(obj) or obj.referral_code
         return obj.referral_code
 
     def get_customer_id(self, obj):
@@ -56,7 +122,7 @@ class UserSerializer(serializers.ModelSerializer):
             'bank_account_holder_name', 'bank_account_number', 'bank_ifsc', 
             'bank_name', 'bank_upi_id', 'customer_number', 'customer_id', 'created_at',
             'is_prime', 'prime_starts_at', 'prime_expires_at', 'email_verified_at', 'state',
-            'signup_method', 'referred_membership_count', 'free_prime_requested'
+            'signup_method', 'is_referral_locked', 'referred_membership_count', 'free_prime_requested'
         )
         read_only_fields = (
             'role', 'status', 'referral_balance', 'referral_total_earned', 
@@ -100,6 +166,10 @@ class UserSerializer(serializers.ModelSerializer):
             code = (ref.referrer.referral_code if ref.referrer else None) or (f"TBC{ref.referrer.id}" if ref.referrer else "User")
             return f"Referral ({code})"
         return "Direct"
+
+    def get_is_referral_locked(self, obj):
+        from .models import Referral
+        return Referral.objects.filter(referred=obj).exists()
 
     def get_referred_membership_count(self, obj):
         ref_count_map = self.context.get('ref_count_map')

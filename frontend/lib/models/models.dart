@@ -173,6 +173,7 @@ class AppUser {
   final DateTime? primeStartsAt;
   final DateTime? primeExpiresAt;
   final String signupMethod;
+  final bool isReferralLocked;
   final int referredMembershipCount;
   final String freePrimeRequested;
   final DateTime? createdAt;
@@ -201,6 +202,7 @@ class AppUser {
     this.primeStartsAt,
     this.primeExpiresAt,
     this.signupMethod = "Direct",
+    this.isReferralLocked = false,
     this.referredMembershipCount = 0,
     this.freePrimeRequested = 'none',
     this.createdAt,
@@ -246,6 +248,7 @@ class AppUser {
       primeStartsAt: parseLocalTime(json['prime_starts_at']),
       primeExpiresAt: parseLocalTime(json['prime_expires_at']),
       signupMethod: json['signup_method'] ?? 'Direct',
+      isReferralLocked: json['is_referral_locked'] ?? ((json['signup_method'] ?? '').toString().startsWith('Referral (')),
       referredMembershipCount: json['referred_membership_count'] ?? 0,
       freePrimeRequested: json['free_prime_requested'] ?? 'none',
       createdAt: parseLocalTime(json['created_at']),

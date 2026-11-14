@@ -1,9 +1,10 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:frontend/models/models.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/referral_attribution_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -47,6 +48,8 @@ class AppState extends ChangeNotifier {
       } else {
         await loadPublicData();
       }
+      // Initialize install referral attribution in background on first run
+      ReferralAttributionService.initialize(_api);
     } catch (e) {
       // print("Auth check error: $e");
     } finally {
@@ -297,8 +300,25 @@ class AppState extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
     try {
+      // Eliminate race condition: await install referrer resolution before checking pending code
+      try {
+        await ReferralAttributionService.ensureInitialized(_api).timeout(
+          const Duration(seconds: 4),
+        );
+      } catch (e) {
+        debugPrint("Referral attribution check timeout or error during signup; proceeding: $e");
+      }
+
+      final pendingRef = await ReferralAttributionService.getPendingReferralCode();
+      // Security: Invitation link attribution has strict priority and cannot be overridden by client-side tampering
+      if (pendingRef != null && pendingRef.isNotEmpty) {
+        data['referral_code'] = pendingRef;
+      }
       final result = await _api.signup(data);
       if (result != null) {
+        if (pendingRef != null && pendingRef.isNotEmpty) {
+          await ReferralAttributionService.markPendingResolved();
+        }
         _isLoggedIn = true;
         _userRole = result['user']['role'];
         await refreshData();
@@ -311,6 +331,24 @@ class AppState extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  Future<bool> isReferralLocked() async {
+    if (_profile != null && _profile!.isReferralLocked) {
+      return true;
+    }
+    return await ReferralAttributionService.isReferralLocked();
+  }
+
+  Future<String?> getAttributedReferralCode() async {
+    if (_profile != null) {
+      final sm = _profile!.signupMethod;
+      if (sm.startsWith('Referral (') && sm.endsWith(')')) {
+        final code = sm.substring('Referral ('.length, sm.length - 1).trim();
+        if (code.isNotEmpty && code != 'TBC') return code;
+      }
+    }
+    return await ReferralAttributionService.getPendingReferralCode();
   }
 
   Future<void> loadPublicData() async {
@@ -499,6 +537,25 @@ class AppState extends ChangeNotifier {
       }
       
       await loadSettings();
+
+      // If install referral was resolved asynchronously (e.g. after signup timeout), sync attribution to backend
+      if (_userRole == 'customer' && _profile != null && !_profile!.isReferralLocked) {
+        try {
+          final pendingCode = await ReferralAttributionService.getPendingReferralCode();
+          if (pendingCode != null && pendingCode.isNotEmpty) {
+            final res = await _api.checkReferralCode(pendingCode);
+            if (res != null && res['valid'] == true) {
+              await ReferralAttributionService.markPendingResolved();
+              final updatedProfile = await _api.getProfile();
+              if (updatedProfile != null) {
+                _profile = updatedProfile;
+              }
+            }
+          }
+        } catch (delayedRefErr) {
+          debugPrint("Delayed referral attribution sync (non-fatal): $delayedRefErr");
+        }
+      }
       
       if (_profile != null && !kIsWeb) {
         try {
