@@ -178,32 +178,36 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _buildSuggestions(List<Merchant> merchants, String query) {
     if (query.trim().isEmpty) return [];
     final q = query.toLowerCase().trim();
-    final Map<String, bool> suggestionsMap = {};
+    final Map<String, String> suggestionsMap = {};
 
     for (final m in merchants) {
-      // 1. City
+      // 1. Shop / Business Name
+      if (m.businessName.isNotEmpty && m.businessName.toLowerCase().contains(q)) {
+        suggestionsMap[m.businessName.trim()] = 'shop';
+      }
+      // 2. City
       if (m.city.isNotEmpty && m.city.toLowerCase().contains(q)) {
-        suggestionsMap[m.city.trim()] = true;
+        suggestionsMap[m.city.trim()] = 'location';
       }
-      // 2. State
+      // 3. State
       if (m.state.isNotEmpty && m.state.toLowerCase().contains(q)) {
-        suggestionsMap[m.state.trim()] = true;
+        suggestionsMap[m.state.trim()] = 'location';
       }
-      // 3. Place / Locality from Address
+      // 4. Place / Locality from Address
       if (m.address.isNotEmpty) {
         final parts = m.address.split(RegExp(r'[,;\n]'));
         for (final part in parts) {
           final clean = part.trim();
           if (clean.length >= 3 && clean.length <= 40 && clean.toLowerCase().contains(q)) {
             if (!RegExp(r'^\d+$').hasMatch(clean)) {
-              suggestionsMap[clean] = true;
+              suggestionsMap[clean] = 'location';
             }
           }
         }
       }
-      // 4. Category
+      // 5. Category
       if (m.categoryName.isNotEmpty && m.categoryName.toLowerCase().contains(q)) {
-        suggestionsMap[m.categoryName.trim()] = false;
+        suggestionsMap[m.categoryName.trim()] = 'category';
       }
     }
 
@@ -213,13 +217,24 @@ class _HomeScreenState extends State<HomeScreen> {
         final bStarts = b.toLowerCase().startsWith(q);
         if (aStarts && !bStarts) return -1;
         if (!aStarts && bStarts) return 1;
+
+        // Prioritize shop names if both or neither start with query
+        final aType = suggestionsMap[a]!;
+        final bType = suggestionsMap[b]!;
+        if (aType != bType) {
+          if (aType == 'shop') return -1;
+          if (bType == 'shop') return 1;
+        }
+
         return a.compareTo(b);
       });
 
-    return sortedKeys.take(6).map((key) {
+    return sortedKeys.take(8).map((key) {
+      final type = suggestionsMap[key]!;
       return {
         'text': key,
-        'isLocation': suggestionsMap[key]!,
+        'type': type,
+        'isLocation': type == 'location',
       };
     }).toList();
   }
@@ -461,7 +476,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             },
                             onSubmitted: (_) => setState(() => _showSuggestions = false),
                             decoration: InputDecoration(
-                              hintText: "Search location, city, place, category...",
+                              hintText: "Search shop, location, city, category...",
                               hintStyle: GoogleFonts.jost(color: Colors.white30, fontSize: 14),
                               prefixIcon: const Icon(Icons.search, color: AppColors.amber, size: 20),
                               suffixIcon: _searchQuery.isNotEmpty
@@ -526,9 +541,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                     child: Row(
                                       children: [
                                         Icon(
-                                          suggestion['isLocation'] == true
-                                              ? Icons.location_on_outlined
-                                              : Icons.category_outlined,
+                                          suggestion['type'] == 'shop'
+                                              ? Icons.storefront_outlined
+                                              : (suggestion['type'] == 'location' || suggestion['isLocation'] == true)
+                                                  ? Icons.location_on_outlined
+                                                  : Icons.category_outlined,
                                           color: AppColors.amber,
                                           size: 16,
                                         ),
