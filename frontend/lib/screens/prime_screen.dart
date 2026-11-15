@@ -84,25 +84,36 @@ class _PrimeScreenState extends State<PrimeScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final state = context.read<AppState>();
-      final isLocked = await state.isReferralLocked();
+      
+      try {
+        await ReferralAttributionService.ensureInitialized(state.api).timeout(
+          const Duration(seconds: 3),
+        );
+      } catch (_) {}
+
       final attributedCode = await state.getAttributedReferralCode();
       if (attributedCode != null && attributedCode.isNotEmpty) {
         _referralController.text = attributedCode;
         _isReferralApplied = true;
-        _isLockedReferral = isLocked;
+        _isLockedReferral = true; // Fixed and locked! Referred person's referral code cannot be changed.
         if (mounted) setState(() {});
-        if (!isLocked) {
-          _onReferralCodeChanged(attributedCode);
-        }
       } else if (_referralController.text.isEmpty && state.profile != null) {
-        final signupMethod = state.profile!.signupMethod;
-        if (signupMethod.startsWith('Referral (') && signupMethod.endsWith(')')) {
-          final code = signupMethod.substring('Referral ('.length, signupMethod.length - 1).trim();
-          if (code.isNotEmpty && code != 'TBC') {
-            _referralController.text = code;
-            _isLockedReferral = true;
-            _isReferralApplied = true;
-            if (mounted) setState(() {});
+        final refBy = state.profile!.referredByCode;
+        if (refBy != null && refBy.isNotEmpty) {
+          _referralController.text = refBy;
+          _isLockedReferral = true;
+          _isReferralApplied = true;
+          if (mounted) setState(() {});
+        } else {
+          final signupMethod = state.profile!.signupMethod;
+          if (signupMethod.startsWith('Referral (') && signupMethod.endsWith(')')) {
+            final code = signupMethod.substring('Referral ('.length, signupMethod.length - 1).trim();
+            if (code.isNotEmpty && code != 'TBC') {
+              _referralController.text = code;
+              _isLockedReferral = true;
+              _isReferralApplied = true;
+              if (mounted) setState(() {});
+            }
           }
         }
       }
@@ -433,6 +444,7 @@ class _PrimeScreenState extends State<PrimeScreen> {
                               TextField(
                                 controller: _referralController,
                                 readOnly: _isLockedReferral,
+                                enabled: !_isLockedReferral,
                                 style: GoogleFonts.jost(
                                   color: _isLockedReferral ? Colors.white70 : Colors.white,
                                   fontSize: 14,

@@ -331,10 +331,11 @@ class ReferralSecurityAndIdempotencyTests(UnmanagedModelTestMixin, TransactionTe
         self.assertIsNotNone(ref)
         self.assertEqual(ref.referrer_id, self.referrer.id)
 
-        # Verify serializer reports is_referral_locked as True
+        # Verify serializer reports is_referral_locked as True and returns referred_by_code
         from app_api.serializers import UserSerializer
         data = UserSerializer(new_user).data
         self.assertTrue(data.get('is_referral_locked'))
+        self.assertEqual(data.get('referred_by_code'), 'REFPROMO1')
 
     def test_ensure_user_referral_code_never_returns_unpersisted_or_colliding(self):
         """Referral-code generation: Never returns an unpersisted code and resolves collisions."""

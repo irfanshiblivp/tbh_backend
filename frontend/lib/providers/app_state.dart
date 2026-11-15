@@ -10,6 +10,7 @@ import 'package:geolocator/geolocator.dart';
 
 class AppState extends ChangeNotifier {
   final ApiService _api = ApiService();
+  ApiService get api => _api;
 
   DateTime _parseDateTime(String? dateStr) {
     if (dateStr == null || dateStr.isEmpty) return DateTime.now();
@@ -334,7 +335,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> isReferralLocked() async {
-    if (_profile != null && _profile!.isReferralLocked) {
+    if (_profile != null && (_profile!.isReferralLocked || (_profile!.referredByCode != null && _profile!.referredByCode!.isNotEmpty))) {
+      return true;
+    }
+    final attributed = await ReferralAttributionService.getAttributedReferralCode();
+    if (attributed != null && attributed.isNotEmpty) {
       return true;
     }
     return await ReferralAttributionService.isReferralLocked();
@@ -342,13 +347,16 @@ class AppState extends ChangeNotifier {
 
   Future<String?> getAttributedReferralCode() async {
     if (_profile != null) {
+      if (_profile!.referredByCode != null && _profile!.referredByCode!.isNotEmpty) {
+        return _profile!.referredByCode;
+      }
       final sm = _profile!.signupMethod;
       if (sm.startsWith('Referral (') && sm.endsWith(')')) {
         final code = sm.substring('Referral ('.length, sm.length - 1).trim();
         if (code.isNotEmpty && code != 'TBC') return code;
       }
     }
-    return await ReferralAttributionService.getPendingReferralCode();
+    return await ReferralAttributionService.getAttributedReferralCode();
   }
 
   Future<void> loadPublicData() async {
@@ -1234,7 +1242,19 @@ class AppState extends ChangeNotifier {
     }
     
     final prefs = await SharedPreferences.getInstance();
+    final attributedCode = prefs.getString('attributed_referral_code');
+    final isLocked = prefs.getBool('is_referral_locked');
+    final source = prefs.getString('referral_attribution_source');
+    final processed = prefs.getBool('install_attribution_processed');
+    final pendingCode = prefs.getString('pending_referral_code');
+
     await prefs.clear();
+
+    if (attributedCode != null) await prefs.setString('attributed_referral_code', attributedCode);
+    if (isLocked != null) await prefs.setBool('is_referral_locked', isLocked);
+    if (source != null) await prefs.setString('referral_attribution_source', source);
+    if (processed != null) await prefs.setBool('install_attribution_processed', processed);
+    if (pendingCode != null) await prefs.setString('pending_referral_code', pendingCode);
     _api.setToken(null);
     _isLoggedIn = false;
     _userRole = null;

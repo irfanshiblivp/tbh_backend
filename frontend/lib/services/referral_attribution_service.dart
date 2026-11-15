@@ -10,6 +10,7 @@ import 'api_service.dart';
 class ReferralAttributionService {
   static const String _keyProcessed = 'install_attribution_processed';
   static const String _keyPendingCode = 'pending_referral_code';
+  static const String _keyAttributedCode = 'attributed_referral_code';
   static const String _keyIsLocked = 'is_referral_locked';
   static const String _keySource = 'referral_attribution_source';
 
@@ -77,6 +78,7 @@ class ReferralAttributionService {
       // If a code candidate was found, save pending attribution immediately so signup never races
       if (extractedCode != null && extractedCode.isNotEmpty) {
         await prefs.setString(_keyPendingCode, extractedCode);
+        await prefs.setString(_keyAttributedCode, extractedCode);
         await prefs.setBool(_keyIsLocked, true);
         await prefs.setString(_keySource, source);
 
@@ -85,12 +87,15 @@ class ReferralAttributionService {
           if (validation != null && validation['valid'] == true) {
             final validCode = validation['referral_code']?.toString() ?? extractedCode;
             await prefs.setString(_keyPendingCode, validCode);
+            await prefs.setString(_keyAttributedCode, validCode);
+            await prefs.setBool(_keyIsLocked, true);
             await prefs.setBool(_keyProcessed, true);
             debugPrint("Successfully attributed install referral code: $validCode via $source");
             return;
           } else if (validation != null && validation['valid'] == false) {
             // Server actively reported code is invalid: clear pending candidate
             await prefs.remove(_keyPendingCode);
+            await prefs.remove(_keyAttributedCode);
             await prefs.setBool(_keyIsLocked, false);
             await prefs.setBool(_keyProcessed, true);
           } else {
@@ -183,9 +188,19 @@ class ReferralAttributionService {
     return prefs.getString(_keyPendingCode);
   }
 
+  /// Retrieves the permanent attributed referral code from install referral link
+  static Future<String?> getAttributedReferralCode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyAttributedCode) ?? prefs.getString(_keyPendingCode);
+  }
+
   /// Checks if the current user's referral field is locked due to invite link attribution
   static Future<bool> isReferralLocked() async {
     final prefs = await SharedPreferences.getInstance();
+    final attributed = prefs.getString(_keyAttributedCode);
+    if (attributed != null && attributed.isNotEmpty) {
+      return true;
+    }
     return prefs.getBool(_keyIsLocked) ?? false;
   }
 
@@ -193,6 +208,7 @@ class ReferralAttributionService {
   static Future<void> markPendingResolved() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyPendingCode);
+    // Note: _keyAttributedCode and _keyIsLocked remain permanently preserved for this install
   }
 }
 

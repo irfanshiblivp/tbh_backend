@@ -174,6 +174,7 @@ class AppUser {
   final DateTime? primeExpiresAt;
   final String signupMethod;
   final bool isReferralLocked;
+  final String? referredByCode;
   final int referredMembershipCount;
   final String freePrimeRequested;
   final DateTime? createdAt;
@@ -203,6 +204,7 @@ class AppUser {
     this.primeExpiresAt,
     this.signupMethod = "Direct",
     this.isReferralLocked = false,
+    this.referredByCode,
     this.referredMembershipCount = 0,
     this.freePrimeRequested = 'none',
     this.createdAt,
@@ -248,7 +250,18 @@ class AppUser {
       primeStartsAt: parseLocalTime(json['prime_starts_at']),
       primeExpiresAt: parseLocalTime(json['prime_expires_at']),
       signupMethod: json['signup_method'] ?? 'Direct',
-      isReferralLocked: json['is_referral_locked'] ?? ((json['signup_method'] ?? '').toString().startsWith('Referral (')),
+      isReferralLocked: json['is_referral_locked'] == true ||
+          ((json['signup_method'] ?? '').toString().startsWith('Referral (')) ||
+          (json['referred_by_code'] != null && json['referred_by_code'].toString().isNotEmpty),
+      referredByCode: json['referred_by_code']?.toString() ??
+          (() {
+            final sm = (json['signup_method'] ?? '').toString();
+            if (sm.startsWith('Referral (') && sm.endsWith(')')) {
+              final c = sm.substring('Referral ('.length, sm.length - 1).trim();
+              if (c.isNotEmpty && c != 'TBC') return c;
+            }
+            return null;
+          })(),
       referredMembershipCount: json['referred_membership_count'] ?? 0,
       freePrimeRequested: json['free_prime_requested'] ?? 'none',
       createdAt: parseLocalTime(json['created_at']),

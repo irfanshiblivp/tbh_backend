@@ -97,6 +97,7 @@ class UserSerializer(serializers.ModelSerializer):
     prime_expires_at = serializers.SerializerMethodField()
     signup_method = serializers.SerializerMethodField()
     is_referral_locked = serializers.SerializerMethodField()
+    referred_by_code = serializers.SerializerMethodField()
     referred_membership_count = serializers.SerializerMethodField()
     free_prime_requested = serializers.SerializerMethodField()
     
@@ -122,7 +123,7 @@ class UserSerializer(serializers.ModelSerializer):
             'bank_account_holder_name', 'bank_account_number', 'bank_ifsc', 
             'bank_name', 'bank_upi_id', 'customer_number', 'customer_id', 'created_at',
             'is_prime', 'prime_starts_at', 'prime_expires_at', 'email_verified_at', 'state',
-            'signup_method', 'is_referral_locked', 'referred_membership_count', 'free_prime_requested'
+            'signup_method', 'is_referral_locked', 'referred_by_code', 'referred_membership_count', 'free_prime_requested'
         )
         read_only_fields = (
             'role', 'status', 'referral_balance', 'referral_total_earned', 
@@ -170,6 +171,13 @@ class UserSerializer(serializers.ModelSerializer):
     def get_is_referral_locked(self, obj):
         from .models import Referral
         return Referral.objects.filter(referred=obj).exists()
+
+    def get_referred_by_code(self, obj):
+        from .models import Referral
+        ref = Referral.objects.filter(referred=obj).select_related('referrer').first()
+        if ref and ref.referrer:
+            return ref.referrer.referral_code or f"TBC{ref.referrer.id}"
+        return None
 
     def get_referred_membership_count(self, obj):
         ref_count_map = self.context.get('ref_count_map')
