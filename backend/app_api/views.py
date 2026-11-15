@@ -1110,6 +1110,128 @@ class ReferralPayoutViewSet(viewsets.ModelViewSet):
             
         return Response({'status': 'declined', 'remark': remark})
 
+
+def delete_user_account_permanently(user):
+    """
+    Permanently deletes a user account and cleanly purges or nullifies
+    all related database records across all tables, complying with
+    Apple App Store Review Guideline 5.1.1(v) - Account Deletion.
+    Must be called within an atomic transaction.
+    """
+    user_id = user.id
+
+    # 1. Delete user profile picture file if it exists
+    if getattr(user, 'profile_picture', None):
+        try:
+            from django.conf import settings
+            import os
+            pic_path = str(user.profile_picture).strip()
+            if pic_path and not pic_path.startswith(('http://', 'https://')):
+                if getattr(settings, 'MEDIA_ROOT', None):
+                    target_file = os.path.normpath(os.path.join(settings.MEDIA_ROOT, pic_path))
+                    if os.path.isfile(target_file):
+                        os.remove(target_file)
+        except Exception as file_err:
+            print(f"Warning: could not delete profile picture file for user {user_id}: {file_err}")
+
+    from django.db import connection
+    with connection.cursor() as cursor:
+        # 2. Nullify references where user is an admin or reviewer
+        try:
+            cursor.execute("UPDATE referral_payouts SET admin_id = NULL WHERE admin_id = %s", [user_id])
+        except Exception:
+            pass
+
+        try:
+            cursor.execute("UPDATE prime_memberships SET granted_by = NULL WHERE granted_by = %s", [user_id])
+        except Exception:
+            pass
+
+        try:
+            cursor.execute("UPDATE merchant_profiles SET added_by_id = NULL WHERE added_by_id = %s", [user_id])
+        except Exception:
+            pass
+
+        try:
+            cursor.execute("UPDATE merchant_profiles SET added_by = NULL WHERE added_by = %s", [str(user_id)])
+        except Exception:
+            pass
+
+        # 3. If user has merchant profile(s), delete vouchers for those merchant profiles
+        try:
+            cursor.execute(
+                "DELETE FROM vouchers WHERE merchant_profile_id IN (SELECT id FROM merchant_profiles WHERE user_id = %s)",
+                [user_id]
+            )
+        except Exception:
+            pass
+
+        # 4. Delete user's own vouchers
+        try:
+            cursor.execute("DELETE FROM vouchers WHERE user_id = %s", [user_id])
+        except Exception:
+            pass
+
+        # 5. Delete prime memberships
+        try:
+            cursor.execute("DELETE FROM prime_memberships WHERE user_id = %s", [user_id])
+        except Exception:
+            pass
+
+        # 6. Delete free prime requests
+        try:
+            cursor.execute("DELETE FROM free_prime_requests WHERE user_id = %s", [user_id])
+        except Exception:
+            pass
+
+        # 7. Delete referral payouts
+        try:
+            cursor.execute("DELETE FROM referral_payouts WHERE user_id = %s", [user_id])
+        except Exception:
+            pass
+
+        # 8. Delete referrals where user is referrer or referred
+        try:
+            cursor.execute("DELETE FROM referrals WHERE referrer_id = %s OR referred_id = %s", [user_id, user_id])
+        except Exception:
+            pass
+
+        # 9. Delete referral links
+        try:
+            cursor.execute("DELETE FROM referral_links WHERE user_id = %s", [user_id])
+        except Exception:
+            pass
+
+        # 10. Delete payments
+        try:
+            cursor.execute("DELETE FROM payments WHERE user_id = %s", [user_id])
+        except Exception:
+            pass
+
+        # 11. Delete merchant profile
+        try:
+            cursor.execute("DELETE FROM merchant_profiles WHERE user_id = %s", [user_id])
+        except Exception:
+            pass
+
+        # 12. Delete sessions & personal access tokens
+        try:
+            cursor.execute("DELETE FROM sessions WHERE user_id = %s", [user_id])
+        except Exception:
+            pass
+
+        try:
+            cursor.execute(
+                "DELETE FROM personal_access_tokens WHERE tokenable_id = %s AND tokenable_type LIKE '%%User%%'",
+                [user_id]
+            )
+        except Exception:
+            pass
+
+        # 13. Finally permanently delete the user row
+        cursor.execute("DELETE FROM users WHERE id = %s", [user_id])
+
+
 class UserViewSet(viewsets.ModelViewSet):
     queryset = User.objects.all()
     serializer_class = UserSerializer
@@ -1452,32 +1574,10 @@ class UserViewSet(viewsets.ModelViewSet):
             return Response({'error': 'Forbidden'}, status=status.HTTP_403_FORBIDDEN)
             
         instance = self.get_object()
-        user_id = instance.id
-        
-        from django.db import connection
+        from django.db import transaction
         try:
             with transaction.atomic():
-                with connection.cursor() as cursor:
-                    # 1. Delete prime memberships
-                    cursor.execute("DELETE FROM prime_memberships WHERE user_id = %s", [user_id])
-                    # 2. Delete vouchers associated with merchant profiles of this user (if merchant)
-                    cursor.execute("DELETE FROM vouchers WHERE merchant_profile_id IN (SELECT id FROM merchant_profiles WHERE user_id = %s)", [user_id])
-                    # 3. Delete vouchers associated with this user
-                    cursor.execute("DELETE FROM vouchers WHERE user_id = %s", [user_id])
-                    # 4. Delete referral payouts
-                    cursor.execute("DELETE FROM referral_payouts WHERE user_id = %s", [user_id])
-                    # 5. Set referral payouts admin to NULL
-                    cursor.execute("UPDATE referral_payouts SET admin_id = NULL WHERE admin_id = %s", [user_id])
-                    # 6. Delete referrals
-                    cursor.execute("DELETE FROM referrals WHERE referrer_id = %s OR referred_id = %s", [user_id, user_id])
-                    # 7. Delete referral links
-                    cursor.execute("DELETE FROM referral_links WHERE user_id = %s", [user_id])
-                    # 8. Delete payments
-                    cursor.execute("DELETE FROM payments WHERE user_id = %s", [user_id])
-                    # 9. Delete merchant profiles
-                    cursor.execute("DELETE FROM merchant_profiles WHERE user_id = %s", [user_id])
-                    # 10. Finally delete the user
-                    cursor.execute("DELETE FROM users WHERE id = %s", [user_id])
+                delete_user_account_permanently(instance)
             return Response({'status': 'success', 'message': 'User and all related records deleted successfully'}, status=status.HTTP_200_OK)
         except Exception as e:
             print(f"DEBUG delete_user error: {e}")
@@ -2183,6 +2283,53 @@ class ProfileView(views.APIView):
         user.save()
         
         return Response({'message': 'Withdrawal request submitted successfully', 'user': UserSerializer(user).data})
+
+    def delete(self, request):
+        user = request.user
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                delete_user_account_permanently(user)
+            return Response(
+                {'status': 'success', 'message': 'Account deleted successfully'},
+                status=status.HTTP_200_OK
+            )
+        except Exception as e:
+            print(f"Error deleting user account {user.id}: {e}")
+            return Response(
+                {'error': 'Failed to delete account. Please try again.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class DeleteAccountView(views.APIView):
+    """
+    Dedicated endpoint for authenticated self-service account deletion.
+    Complies with Apple App Store Review Guideline 5.1.1(v).
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request):
+        user = request.user
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                delete_user_account_permanently(user)
+            return Response(
+                {'status': 'success', 'message': 'Account deleted successfully'},
+                status=status.HTTP_200_OK
+            )
+        except Exception as e:
+            print(f"Error deleting user account {user.id}: {e}")
+            return Response(
+                {'error': 'Failed to delete account. Please try again.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    def post(self, request):
+        # Fallback method support for environments where DELETE method is restricted
+        return self.delete(request)
+
 
 class AdminNotificationView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]

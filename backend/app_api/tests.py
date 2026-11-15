@@ -2,7 +2,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework import status
 from django.utils import timezone
-from app_api.models import User, Merchant, PrimeMembership, Payment, AppSetting, HeroBanner, FreePrimeRequest, Referral, ReferralLink
+from app_api.models import User, Merchant, PrimeMembership, Payment, AppSetting, HeroBanner, FreePrimeRequest, Referral, ReferralLink, Voucher, ReferralPayout
 import unittest
 
 class UnmanagedModelTestMixin:
@@ -355,3 +355,107 @@ class ReferralSecurityAndIdempotencyTests(UnmanagedModelTestMixin, TransactionTe
         # Verify it is actually persisted in DB
         db_user = User.objects.get(id=test_user.id)
         self.assertEqual(db_user.referral_code, code)
+
+
+class AccountDeletionAndComplianceTests(UnmanagedModelTestMixin, TransactionTestCase):
+    def setUp(self):
+        User.objects.all().delete()
+        PrimeMembership.objects.all().delete()
+        Voucher.objects.all().delete()
+        Referral.objects.all().delete()
+        ReferralLink.objects.all().delete()
+        ReferralPayout.objects.all().delete()
+        Payment.objects.all().delete()
+        self.client = APIClient()
+
+        self.user_to_delete = User.objects.create_user(
+            email='delete_me@example.com',
+            password='Password123!',
+            name='Delete Me',
+            role='customer',
+            phone='9111111111'
+        )
+
+        self.other_user = User.objects.create_user(
+            email='keep_me@example.com',
+            password='Password123!',
+            name='Keep Me',
+            role='customer',
+            phone='9222222222'
+        )
+
+    def test_account_deletion_unauthenticated_fails(self):
+        """Unauthenticated calls to delete account endpoints must return 401 Unauthorized."""
+        res1 = self.client.delete('/api/account/delete/')
+        self.assertEqual(res1.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        res2 = self.client.delete('/api/profile/')
+        self.assertEqual(res2.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_account_deletion_success_via_delete_endpoint(self):
+        """Authenticated user can permanently delete their own account."""
+        self.client.force_authenticate(user=self.user_to_delete)
+        user_id = self.user_to_delete.id
+
+        response = self.client.delete('/api/account/delete/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json().get('status'), 'success')
+
+        # Verify user is completely removed from database
+        self.assertFalse(User.objects.filter(id=user_id).exists())
+
+        # Verify unauthenticated client cannot login with deleted credentials
+        self.client.force_authenticate(user=None)
+        login_res = self.client.post('/api/auth/login/', {
+            'username': 'delete_me@example.com',
+            'password': 'Password123!'
+        })
+        self.assertEqual(login_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_account_deletion_cascades_and_preserves_other_users(self):
+        """Deleting user purges their memberships and vouchers without affecting other users."""
+        user_id = self.user_to_delete.id
+        other_id = self.other_user.id
+
+        now = timezone.now()
+        PrimeMembership.objects.create(
+            user=self.user_to_delete,
+            source='payment',
+            starts_at=now,
+            expires_at=now + timezone.timedelta(days=365)
+        )
+        PrimeMembership.objects.create(
+            user=self.other_user,
+            source='payment',
+            starts_at=now,
+            expires_at=now + timezone.timedelta(days=365)
+        )
+
+        self.client.force_authenticate(user=self.user_to_delete)
+        response = self.client.delete('/api/account/delete/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        # User's memberships are gone
+        self.assertFalse(PrimeMembership.objects.filter(user_id=user_id).exists())
+        # Other user's membership and user row are untouched
+        self.assertTrue(PrimeMembership.objects.filter(user_id=other_id).exists())
+        self.assertTrue(User.objects.filter(id=other_id).exists())
+
+    def test_account_deletion_via_profile_endpoint(self):
+        """DELETE /api/profile/ also performs complete account deletion."""
+        self.client.force_authenticate(user=self.user_to_delete)
+        user_id = self.user_to_delete.id
+
+        response = self.client.delete('/api/profile/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(User.objects.filter(id=user_id).exists())
+
+    def test_account_deletion_post_fallback(self):
+        """POST /api/account/delete/ acts as fallback for DELETE."""
+        self.client.force_authenticate(user=self.user_to_delete)
+        user_id = self.user_to_delete.id
+
+        response = self.client.post('/api/account/delete/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(User.objects.filter(id=user_id).exists())
+

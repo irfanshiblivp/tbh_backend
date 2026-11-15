@@ -6,6 +6,7 @@ import '../../core/app_theme.dart';
 import '../../providers/app_state.dart';
 import '../../models/models.dart';
 import '../../services/api_service.dart';
+import '../../main.dart';
 
 class MerchantProfileScreen extends StatefulWidget {
   const MerchantProfileScreen({super.key});
@@ -119,22 +120,39 @@ class _MerchantProfileScreenState extends State<MerchantProfileScreen> {
         const Text("Security Settings", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         const SizedBox(height: 20),
         _buildSettingsTile("Change Password", Icons.lock_outline, () => _showChangePasswordDialog(state)),
+        const SizedBox(height: 12),
+        _buildSettingsTile(
+          "Delete Account",
+          Icons.delete_forever_outlined,
+          () => _showDeleteAccountDialog(state),
+          isDanger: true,
+        ),
       ],
     );
   }
 
-  Widget _buildSettingsTile(String title, IconData icon, VoidCallback onTap) {
+  Widget _buildSettingsTile(String title, IconData icon, VoidCallback onTap, {bool isDanger = false}) {
     return ListTile(
       onTap: onTap,
       leading: Container(
         padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(10)),
-        child: Icon(icon, color: Colors.white54, size: 20),
+        decoration: BoxDecoration(
+          color: isDanger ? Colors.red.withValues(alpha: 0.1) : Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, color: isDanger ? Colors.redAccent : Colors.white54, size: 20),
       ),
-      title: Text(title, style: const TextStyle(fontSize: 14)),
-      trailing: const Icon(Icons.chevron_right, color: Colors.white24),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontSize: 14,
+          color: isDanger ? Colors.redAccent : Colors.white,
+          fontWeight: isDanger ? FontWeight.w600 : FontWeight.normal,
+        ),
+      ),
+      trailing: Icon(Icons.chevron_right, color: isDanger ? Colors.redAccent.withValues(alpha: 0.5) : Colors.white24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      tileColor: Colors.white.withValues(alpha: 0.02),
+      tileColor: isDanger ? Colors.red.withValues(alpha: 0.05) : Colors.white.withValues(alpha: 0.02),
     );
   }
 
@@ -285,5 +303,152 @@ class _MerchantProfileScreenState extends State<MerchantProfileScreen> {
         ],
       ),
     );
+  }
+
+  void _showDeleteAccountDialog(AppState state) async {
+    // Step 1: Initial Warning Dialog explaining what will be deleted
+    final bool? proceedToConfirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A2E),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.redAccent, size: 28),
+            SizedBox(width: 10),
+            Text("Delete Account", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+          ],
+        ),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              "Account deletion is permanent and cannot be undone.",
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            SizedBox(height: 12),
+            Text(
+              "If you delete your merchant account:\n"
+              "• Your business profile, merchant login, and account records will be permanently deleted.\n"
+              "• Any active vouchers, customer discounts, or campaigns associated with your business will be removed.\n"
+              "• You will lose access immediately and cannot recover this account.",
+              style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("Keep Account", style: TextStyle(color: Colors.white70)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text("Continue"),
+          ),
+        ],
+      ),
+    );
+
+    if (proceedToConfirm != true || !mounted) return;
+
+    // Step 2: Final Confirmation Dialog
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A2E),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text("Final Confirmation", style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 18)),
+        content: const Text(
+          "Are you absolutely certain you want to permanently delete your merchant account? All data will be wiped immediately.",
+          style: TextStyle(color: Colors.white, fontSize: 14, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("Cancel", style: TextStyle(color: Colors.white70)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text("Permanently Delete My Account", style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    // Show processing indicator dialog
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1A2E),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(color: Colors.redAccent),
+                SizedBox(height: 16),
+                Text(
+                  "Deleting account permanently...",
+                  style: TextStyle(color: Colors.white, fontSize: 14, decoration: TextDecoration.none),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    try {
+      await state.deleteAccount();
+
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Your account has been permanently deleted."),
+            backgroundColor: Colors.black87,
+            duration: Duration(seconds: 4),
+          ),
+        );
+
+        Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const RootScreen()),
+          (route) => false,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString()),
+            backgroundColor: Colors.redAccent,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+    }
   }
 }

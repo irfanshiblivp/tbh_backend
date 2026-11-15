@@ -1242,6 +1242,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> deleteAccount() async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _api.deleteAccount();
+      await logout();
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<Map<String, dynamic>?> verifyUser(String query) async {
     _isLoading = true;
     notifyListeners();

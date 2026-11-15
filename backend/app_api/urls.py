@@ -8,7 +8,7 @@ from .views import (
     VerifyEmailView, ForgotPasswordView, ResetPasswordView, VerifyOTPView,
     AdminNotificationView, ReferralPayoutViewSet, RazorpayCreateOrderView,
     RazorpayVerifyPaymentView, CustomerTransactionsView, ChangePasswordView,
-    HeroBannerViewSet, FreePrimeRequestViewSet, CheckReferralCodeView
+    HeroBannerViewSet, FreePrimeRequestViewSet, CheckReferralCodeView, DeleteAccountView
 )
 
 router = DefaultRouter()
@@ -26,6 +26,7 @@ urlpatterns = [
     path('health/', health_check, name='api-health'),
     path('', include(router.urls)),
     path('profile/', ProfileView.as_view(), name='profile'),
+    path('account/delete/', DeleteAccountView.as_view(), name='delete-account'),
     
     # Auth Endpoints
     path('auth/login/', LoginView.as_view(), name='login'),

@@ -345,6 +345,23 @@ class ApiService {
     }
   }
 
+  Future<void> deleteAccount() async {
+    try {
+      final response = await http
+          .delete(
+            Uri.parse('$baseUrl/account/delete/'),
+            headers: await _getHeaders(),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return;
+      }
+      _handleResponse(response);
+    } catch (e) {
+      throw parseError(e);
+    }
+  }
+
   Future<Map<String, dynamic>> getAdminDashboard() async {
     try {
       final response = await http
