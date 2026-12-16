@@ -7,7 +7,8 @@ import 'package:frontend/screens/forgot_password_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key});
+  final bool popOnSuccess;
+  const AuthScreen({super.key, this.popOnSuccess = false});
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -32,6 +33,15 @@ class _AuthScreenState extends State<AuthScreen> {
     _emailController.dispose();
     _phoneController.dispose();
     super.dispose();
+  }
+
+  void _handlePostAuthNavigation(AppState state) {
+    if (!widget.popOnSuccess || !mounted) return;
+    if (state.isVerified && state.userRole == 'customer') {
+      Navigator.of(context).pop(true);
+    } else {
+      Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
+    }
   }
   final bool _showSuggestions = false;
   final List<String> _locationSuggestions = [];
@@ -117,7 +127,18 @@ class _AuthScreenState extends State<AuthScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Column(
                   children: [
-                    const SizedBox(height: 60),
+                    if (Navigator.of(context).canPop())
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: IconButton(
+                            onPressed: () => Navigator.of(context).pop(false),
+                            icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 20),
+                          ),
+                        ),
+                      ),
+                    SizedBox(height: Navigator.of(context).canPop() ? 16 : 60),
                     // Logo
                     Container(
                       width: 72,
@@ -434,7 +455,9 @@ class _AuthScreenState extends State<AuthScreen> {
                                           throw Exception("Please enter your password");
                                         }
                                         final success = await state.login(email, pass);
-                                        if (!success && mounted) {
+                                        if (success && mounted) {
+                                          _handlePostAuthNavigation(state);
+                                        } else if (!success && mounted) {
                                           ScaffoldMessenger.of(
                                             context,
                                           ).showSnackBar(
@@ -507,7 +530,9 @@ class _AuthScreenState extends State<AuthScreen> {
                                           'phone': _phoneController.text.trim(),
                                           'state': selectedState,
                                         });
-                                        if (!success && mounted) {
+                                        if (success && mounted) {
+                                          _handlePostAuthNavigation(state);
+                                        } else if (!success && mounted) {
                                           ScaffoldMessenger.of(
                                             context,
                                           ).showSnackBar(

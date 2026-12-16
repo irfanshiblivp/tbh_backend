@@ -460,3 +460,97 @@ class AccountDeletionAndComplianceTests(UnmanagedModelTestMixin, TransactionTest
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertFalse(User.objects.filter(id=user_id).exists())
 
+
+class GuestBrowsingAndHardeningTests(UnmanagedModelTestMixin, TransactionTestCase):
+    def setUp(self):
+        User.objects.all().delete()
+        Merchant.objects.all().delete()
+        AppSetting.objects.all().delete()
+        self.client = APIClient()
+
+        self.admin = User.objects.create_user(
+            email='admin_guest_test@thebaronclub.com',
+            password='Password123!',
+            name='Admin Test',
+            role='admin',
+            phone='9999998881'
+        )
+        self.staff = User.objects.create_user(
+            email='staff_guest_test@thebaronclub.com',
+            password='Password123!',
+            name='Staff Onboarder',
+            role='staff',
+            phone='9999998882'
+        )
+        self.merchant_owner = User.objects.create_user(
+            email='merchant_owner_test@thebaronclub.com',
+            password='Password123!',
+            name='Secret Owner Name',
+            role='merchant',
+            phone='9999998883'
+        )
+        self.merchant = Merchant.objects.create(
+            user=self.merchant_owner,
+            business_name='Public Cafe',
+            category='Dining',
+            address='123 Main St, Kochi, Kerala',
+            status='active',
+            discount_percent=20,
+            license_document='merchant-licenses/secret_license.pdf',
+            added_by=self.staff
+        )
+        AppSetting.objects.create(key='PRIME_PLAN_YEARLY', value='9999|999|All VIP perks')
+        AppSetting.objects.create(key='CONTACT_EMAIL', value='support@thebaronclub.com')
+        AppSetting.objects.create(key='last_customer_number', value='42')
+        AppSetting.objects.create(key='referral_reward_amount', value='100')
+
+    def test_guest_merchant_list_hides_sensitive_fields(self):
+        resp = self.client.get('/api/merchants/')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(len(data), 1)
+        item = data[0]
+        self.assertEqual(item['business_name'], 'Public Cafe')
+        for field in ('license_document', 'owner_name', 'added_by', 'added_by_name', 'user'):
+            self.assertNotIn(field, item)
+
+    def test_admin_merchant_list_retains_internal_fields(self):
+        self.client.force_authenticate(user=self.admin)
+        resp = self.client.get('/api/merchants/')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        item = resp.json()[0]
+        self.assertEqual(item['owner_name'], 'Secret Owner Name')
+        self.assertEqual(item['added_by_name'], 'Staff Onboarder')
+        self.assertIn('license_document', item)
+        self.assertIn('user', item)
+
+    def test_guest_settings_only_exposes_public_keys(self):
+        resp = self.client.get('/api/settings/')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        keys = {item['key'] for item in resp.json()}
+        self.assertIn('PRIME_PLAN_YEARLY', keys)
+        self.assertIn('CONTACT_EMAIL', keys)
+        self.assertIn('GOOGLE_MAPS_API_KEY', keys)
+        self.assertNotIn('last_customer_number', keys)
+        self.assertNotIn('referral_reward_amount', keys)
+
+    def test_admin_settings_sees_all_keys(self):
+        self.client.force_authenticate(user=self.admin)
+        resp = self.client.get('/api/settings/')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        keys = {item['key'] for item in resp.json()}
+        self.assertIn('last_customer_number', keys)
+        self.assertIn('referral_reward_amount', keys)
+
+    def test_guest_cannot_access_protected_endpoints(self):
+        for url in (
+            '/api/profile/',
+            '/api/customer/transactions/',
+            '/api/admin/notifications/',
+            '/api/users/',
+        ):
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED, f"Expected 401 for {url}")
+        resp_order = self.client.post('/api/auth/razorpay/create-order/', {'purpose': 'prime_membership'}, format='json')
+        self.assertEqual(resp_order.status_code, status.HTTP_401_UNAUTHORIZED)
+

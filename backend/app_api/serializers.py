@@ -230,6 +230,24 @@ class MerchantSerializer(serializers.ModelSerializer):
             return parts[0]
         return ""
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        is_privileged = bool(
+            user
+            and getattr(user, 'is_authenticated', False)
+            and (
+                getattr(user, 'role', None) in ('admin', 'staff')
+                or getattr(user, 'is_superuser', False)
+                or instance.user_id == user.id
+            )
+        )
+        if not is_privileged:
+            for sensitive_field in ('license_document', 'owner_name', 'added_by', 'added_by_name', 'user'):
+                data.pop(sensitive_field, None)
+        return data
+
 class PrimeMembershipSerializer(serializers.ModelSerializer):
     class Meta:
         model = PrimeMembership

@@ -143,7 +143,7 @@ class RootScreen extends StatelessWidget {
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
-                    onPressed: () => state.refreshData(),
+                    onPressed: () => state.isLoggedIn ? state.refreshData() : state.loadPublicData(),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.amber,
                       padding: const EdgeInsets.symmetric(vertical: 16),
@@ -163,7 +163,7 @@ class RootScreen extends StatelessWidget {
       return const PremiumAppOpeningLoader();
     }
     
-    if (!state.isLoggedIn) return const AuthScreen();
+    if (!state.isLoggedIn) return const MainLayout();
     
     // Redirect to verification if not verified (like website)
     if (!state.isVerified) {
@@ -176,6 +176,30 @@ class RootScreen extends StatelessWidget {
 
     return const MainLayout();
   }
+}
+
+/// Ensures the user is authenticated and verified as a customer before continuing
+/// an account-based action. Returns true only when the user is ready to proceed.
+Future<bool> ensureAuthenticated(BuildContext context) async {
+  final state = context.read<AppState>();
+  if (state.isLoggedIn) {
+    if (!state.isVerified) {
+      Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
+      return false;
+    }
+    return state.userRole == 'customer';
+  }
+
+  final result = await Navigator.push<bool>(
+    context,
+    MaterialPageRoute(builder: (_) => const AuthScreen(popOnSuccess: true)),
+  );
+  if (!context.mounted) return false;
+  final updated = context.read<AppState>();
+  return result == true &&
+      updated.isLoggedIn &&
+      updated.isVerified &&
+      updated.userRole == 'customer';
 }
 
 class MainLayout extends StatefulWidget {

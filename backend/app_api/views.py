@@ -124,6 +124,23 @@ class AppSettingViewSet(viewsets.ModelViewSet):
     serializer_class = AppSettingSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
+    PUBLIC_SETTING_KEYS = (
+        'prime_amount',
+        'prime_effective_amount',
+        'CONTACT_EMAIL',
+        'CONTACT_ADDRESS',
+        'GOOGLE_MAPS_API_KEY',
+    )
+
+    def get_queryset(self):
+        user = getattr(self.request, 'user', None)
+        if user and user.is_authenticated:
+            return AppSetting.objects.all()
+        return AppSetting.objects.filter(
+            models.Q(key__startswith='PRIME_PLAN_') |
+            models.Q(key__in=self.PUBLIC_SETTING_KEYS)
+        )
+
     def create(self, request, *args, **kwargs):
         if request.user.role != 'admin' and not request.user.is_superuser:
             return Response({'error': 'Forbidden'}, status=status.HTTP_403_FORBIDDEN)

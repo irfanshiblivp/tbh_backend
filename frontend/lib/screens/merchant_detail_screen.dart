@@ -13,6 +13,7 @@ import 'package:frontend/screens/payment_success_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:frontend/screens/qr_scanner_pay_screen.dart';
 import 'package:frontend/widgets/premium_loading.dart';
+import 'package:frontend/main.dart';
 
 class MerchantDetailScreen extends StatefulWidget {
   final Merchant merchant;
@@ -861,7 +862,11 @@ class _MerchantDetailScreenState extends State<MerchantDetailScreen> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: ElevatedButton(
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrimeScreen())),
+              onPressed: () async {
+                if (await ensureAuthenticated(context) && context.mounted) {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const PrimeScreen()));
+                }
+              },
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.transparent,
                 foregroundColor: Colors.white,

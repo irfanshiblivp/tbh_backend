@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../core/app_theme.dart';
 import '../providers/app_state.dart';
 import '../models/models.dart';
+import '../main.dart';
 
 class TransactionsScreen extends StatelessWidget {
   const TransactionsScreen({super.key});
@@ -118,9 +119,11 @@ class TransactionsScreen extends StatelessWidget {
 
                 // Transactions List
                 Expanded(
-                  child: state.transactions.isEmpty
-                      ? _buildEmptyState()
-                      : RefreshIndicator(
+                  child: !state.isLoggedIn
+                      ? _buildGuestState(context)
+                      : state.transactions.isEmpty
+                          ? _buildEmptyState()
+                          : RefreshIndicator(
                           color: AppColors.amber,
                           backgroundColor: AppColors.ink2,
                           onRefresh: state.refreshData,
@@ -138,6 +141,64 @@ class TransactionsScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildGuestState(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                color: AppColors.amber.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppColors.amber.withValues(alpha: 0.25)),
+              ),
+              child: const Icon(Icons.lock_outline, size: 36, color: AppColors.amber),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              "Sign In to View Transactions",
+              style: GoogleFonts.jost(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              "Not a member yet? Sign In / Register to track your Prime savings and payment history.",
+              textAlign: TextAlign.center,
+              style: GoogleFonts.jost(
+                color: AppColors.text2,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton(
+                onPressed: () => ensureAuthenticated(context),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.amber,
+                  foregroundColor: Colors.black,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                child: Text(
+                  "SIGN IN / REGISTER",
+                  style: GoogleFonts.jost(fontWeight: FontWeight.w800, letterSpacing: 1),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

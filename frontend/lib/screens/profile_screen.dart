@@ -66,7 +66,7 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 20),
                   Text(
-                    profile?.username.toUpperCase() ?? "USER",
+                    state.isLoggedIn ? (profile?.username.toUpperCase() ?? "USER") : "GUEST",
                     style: GoogleFonts.playfairDisplay(
                       color: Colors.white,
                       fontSize: 26,
@@ -76,7 +76,7 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    profile?.email ?? "",
+                    state.isLoggedIn ? (profile?.email ?? "") : "Browsing as Guest",
                     style: GoogleFonts.jost(color: AppColors.text2, fontSize: 13),
                   ),
                   if (profile?.customerNumber != null) ...[
@@ -199,59 +199,113 @@ class ProfileScreen extends StatelessWidget {
               padding: const EdgeInsets.all(20),
               child: Column(
                 children: [
-                  _buildReferralCard(context, state),
-                  const SizedBox(height: 20),
-                  
-                  _buildMenuCard([
-                    _buildMenuItem(Icons.edit_outlined, "Edit Profile", () {
-                      _showEditProfileDialog(context, state);
-                    }),
-                    _buildMenuItem(Icons.account_balance_outlined, "Bank Details", () {
-                      _showBankDetailsDialog(context, profile);
-                    }),
-                    _buildMenuItem(Icons.account_balance_wallet_outlined, "Withdraw Bonus", () {
-                      _showWithdrawDialog(context, state);
-                    }),
-                    _buildMenuItem(Icons.history_outlined, "Withdrawal History", () {
-                      _showWithdrawalHistory(context, state);
-                    }),
-                    _buildMenuItem(Icons.lock_outline, "Change Password", () {
-                      _showChangePasswordDialog(context, state);
-                    }),
-                    _buildMenuItem(Icons.support_agent_outlined, "Contact Us", () {
-                      _showContactUsDialog(context, state);
-                    }),
-                    _buildMenuItem(Icons.logout, "Logout", () async {
-                      final confirm = await showDialog<bool>(
-                        context: context,
-                        builder: (context) => AlertDialog(
-                          backgroundColor: const Color(0xFF1A1A2E),
-                          title: const Text("Logout"),
-                          content: const Text("Are you sure you want to logout?"),
-                          actions: [
-                            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("Cancel")),
-                            TextButton(
-                              onPressed: () => Navigator.pop(context, true), 
-                              child: const Text("Logout", style: TextStyle(color: Colors.redAccent)),
+                  if (!state.isLoggedIn) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(22),
+                      decoration: BoxDecoration(
+                        color: AppColors.ink2,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: AppColors.amber.withValues(alpha: 0.3)),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            "Not a member yet? Sign In / Register",
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.jost(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
                             ),
-                          ],
-                        ),
-                      );
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            "Sign in or create an account to unlock Prime discounts, referral rewards, and transaction history.",
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.jost(color: AppColors.text2, fontSize: 12),
+                          ),
+                          const SizedBox(height: 18),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 50,
+                            child: ElevatedButton(
+                              onPressed: () => ensureAuthenticated(context),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.amber,
+                                foregroundColor: Colors.black,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                              ),
+                              child: Text(
+                                "SIGN IN / REGISTER",
+                                style: GoogleFonts.jost(fontWeight: FontWeight.w800, letterSpacing: 1),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    _buildMenuCard([
+                      _buildMenuItem(Icons.support_agent_outlined, "Contact Us", () {
+                        _showContactUsDialog(context, state);
+                      }),
+                    ]),
+                  ] else ...[
+                    _buildReferralCard(context, state),
+                    const SizedBox(height: 20),
+                    
+                    _buildMenuCard([
+                      _buildMenuItem(Icons.edit_outlined, "Edit Profile", () {
+                        _showEditProfileDialog(context, state);
+                      }),
+                      _buildMenuItem(Icons.account_balance_outlined, "Bank Details", () {
+                        _showBankDetailsDialog(context, profile);
+                      }),
+                      _buildMenuItem(Icons.account_balance_wallet_outlined, "Withdraw Bonus", () {
+                        _showWithdrawDialog(context, state);
+                      }),
+                      _buildMenuItem(Icons.history_outlined, "Withdrawal History", () {
+                        _showWithdrawalHistory(context, state);
+                      }),
+                      _buildMenuItem(Icons.lock_outline, "Change Password", () {
+                        _showChangePasswordDialog(context, state);
+                      }),
+                      _buildMenuItem(Icons.support_agent_outlined, "Contact Us", () {
+                        _showContactUsDialog(context, state);
+                      }),
+                      _buildMenuItem(Icons.logout, "Logout", () async {
+                        final confirm = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            backgroundColor: const Color(0xFF1A1A2E),
+                            title: const Text("Logout"),
+                            content: const Text("Are you sure you want to logout?"),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("Cancel")),
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, true), 
+                                child: const Text("Logout", style: TextStyle(color: Colors.redAccent)),
+                              ),
+                            ],
+                          ),
+                        );
 
-                      if (confirm == true) {
-                        await state.logout();
-                        if (context.mounted) {
-                          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (_) => const RootScreen()),
-                            (route) => false,
-                          );
+                        if (confirm == true) {
+                          await state.logout();
+                          if (context.mounted) {
+                            Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                              MaterialPageRoute(builder: (_) => const RootScreen()),
+                              (route) => false,
+                            );
+                          }
                         }
-                      }
-                    }, isDanger: true),
-                    _buildMenuItem(Icons.delete_forever_outlined, "Delete Account", () {
-                      _showDeleteAccountDialog(context, state);
-                    }, isDanger: true),
-                  ]),
+                      }, isDanger: true),
+                      _buildMenuItem(Icons.delete_forever_outlined, "Delete Account", () {
+                        _showDeleteAccountDialog(context, state);
+                      }, isDanger: true),
+                    ]),
+                  ],
                   
                   const SizedBox(height: 24),
                   

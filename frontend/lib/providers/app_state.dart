@@ -360,15 +360,41 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadPublicData() async {
+    _isLoading = true;
+    _hasConnection = true;
+    _serverAvailable = true;
+    notifyListeners();
     try {
-      _categories = await _api.getCategories();
-      _merchants = await _api.getMerchants();
+      final results = await Future.wait([
+        _api.getCategories(),
+        _api.getMerchants(),
+        _api.getHeroBanners(),
+      ]);
+      _categories = results[0] as List<Category>;
+      _merchants = results[1] as List<Merchant>;
       _allMerchants = List.from(_merchants);
-      _heroBanners = await _api.getHeroBanners();
+      _heroBanners = results[2] as List<HeroBanner>;
       await fetchLocationAndSort();
-      notifyListeners();
+      await loadSettings();
     } catch (e) {
-      // print("Error loading public data: $e");
+      final errorStr = e.toString().toLowerCase();
+      if (errorStr.contains('socketexception') ||
+          errorStr.contains('network is unreachable') ||
+          errorStr.contains('connection timed out') ||
+          errorStr.contains('failed host lookup') ||
+          errorStr.contains('connection failed') ||
+          errorStr.contains('connection refused') ||
+          errorStr.contains('clientexception') ||
+          errorStr.contains('unable to connect')) {
+        _hasConnection = false;
+        _serverAvailable = true;
+      } else {
+        _serverAvailable = false;
+        _hasConnection = true;
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
     }
   }
 
@@ -1259,6 +1285,7 @@ class AppState extends ChangeNotifier {
     _isLoggedIn = false;
     _userRole = null;
     _profile = null;
+    _transactions = [];
     notifyListeners();
   }
 

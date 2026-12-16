@@ -10,6 +10,7 @@ import 'merchant_detail_screen.dart';
 import 'package:geolocator/geolocator.dart';
 import 'profile_screen.dart';
 import '../widgets/premium_loading.dart';
+import '../main.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -353,7 +354,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     Row(
                       children: [
                         GestureDetector(
-                          onTap: () => _showAnnouncementsDialog(context, state),
+                          onTap: () async {
+                            if (await ensureAuthenticated(context) && context.mounted) {
+                              _showAnnouncementsDialog(context, context.read<AppState>());
+                            }
+                          },
                           child: Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
@@ -419,6 +424,35 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ],
                     ),
+                    if (!state.isLoggedIn) ...[
+                      const SizedBox(height: 8),
+                      GestureDetector(
+                        onTap: () => ensureAuthenticated(context),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppColors.amber.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.amber.withValues(alpha: 0.35)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.login, color: AppColors.amber, size: 14),
+                              const SizedBox(width: 6),
+                              Text(
+                                "Not a member yet? Sign In / Register",
+                                style: GoogleFonts.jost(
+                                  color: AppColors.amber,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                     if (profile?.state != null && profile!.state!.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Row(

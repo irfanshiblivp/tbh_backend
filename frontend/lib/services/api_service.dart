@@ -772,12 +772,18 @@ class ApiService {
     if (response.statusCode == 401 || response.statusCode == 403) {
       final isAuthEndpoint = response.request?.url.path.contains('/auth/login') == true ||
                              response.request?.url.path.contains('/auth/signup') == true;
-      if (!isAuthEndpoint && onSessionExpired != null) {
+      final hasActiveSession = _token != null && _token!.isNotEmpty;
+      if (hasActiveSession && !isAuthEndpoint && onSessionExpired != null) {
         onSessionExpired!();
       }
       if (isAuthEndpoint) {
         throw AppError(
           'Incorrect username/email or password. Please try again.',
+        );
+      }
+      if (!hasActiveSession) {
+        throw AppError(
+          'Please log in to continue.',
         );
       }
       throw AppError(
