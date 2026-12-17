@@ -1,4 +1,3 @@
-
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -82,6 +81,25 @@
     <!-- Photo Library Permission -->
     <key>NSPhotoLibraryUsageDescription</key>
     <string>The Baron Club needs access to your photo library to allow merchants and administrators to upload store and banner images.</string>
+
+    <!-- Background Modes for Push Notifications -->
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>remote-notification</string>
+    </array>
+
+    <!-- URL Schemes for Maps, UPI Apps, Email & Web Links -->
+    <key>LSApplicationQueriesSchemes</key>
+    <array>
+        <string>comgooglemaps</string>
+        <string>maps</string>
+        <string>tez</string>
+        <string>phonepe</string>
+        <string>paytmmp</string>
+        <string>upi</string>
+        <string>mailto</string>
+        <string>https</string>
+    </array>
 
 </dict>
 </plist>

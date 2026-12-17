@@ -1,5 +1,6 @@
+import 'dart:async';
 import 'dart:ui';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -20,6 +21,34 @@ import 'package:frontend/widgets/premium_loading.dart';
 /// Tracks whether Firebase was successfully initialized.
 bool _firebaseInitialized = false;
 
+Future<void> _setupPushNotifications() async {
+  try {
+    final messaging = FirebaseMessaging.instance;
+    await messaging.requestPermission(
+      alert: true,
+      announcement: false,
+      badge: true,
+      carPlay: false,
+      criticalAlert: false,
+      provisional: false,
+      sound: true,
+    );
+
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      String? apnsToken = await messaging.getAPNSToken();
+      if (apnsToken == null) {
+        await Future.delayed(const Duration(seconds: 2));
+        apnsToken = await messaging.getAPNSToken();
+      }
+      if (apnsToken == null) return;
+    }
+
+    await messaging.subscribeToTopic('announcement_both');
+  } catch (_) {
+    // Non-fatal on simulators or when notifications are denied
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
@@ -37,27 +66,14 @@ void main() async {
       FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
       return true;
     };
-    
-    // Request permission for push notifications (skip on web — topics not supported)
-    if (!kIsWeb) {
-      final messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission(
-        alert: true,
-        announcement: false,
-        badge: true,
-        carPlay: false,
-        criticalAlert: false,
-        provisional: false,
-        sound: true,
-      );
-      
-      // Subscribe to default announcements topic
-      await messaging.subscribeToTopic('announcement_both');
-    }
   } catch (e) {
     _firebaseInitialized = false;
     // Prevent failure if Firebase config files are missing during testing
     // debugPrint("Firebase initialization failed: $e");
+  }
+
+  if (_firebaseInitialized && !kIsWeb) {
+    unawaited(_setupPushNotifications());
   }
 
   ErrorWidget.builder = (FlutterErrorDetails details) {
